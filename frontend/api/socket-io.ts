@@ -9,10 +9,15 @@ const httpServer = createServer();
 
 const allowedOrigins = [
     process.env.CLIENT_URL?.replace(/\/$/, ''),
-    process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : undefined
+    process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : undefined,
+    process.env.VERCEL_PROJECT_PRODUCTION_URL
+        ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`
+        : undefined
 ].filter((origin): origin is string => Boolean(origin));
 
 const io = new Server(httpServer, {
+    path: '/api/socket-io',
+    addTrailingSlash: false,
     cors: {
         origin: allowedOrigins.length > 0 ? allowedOrigins : false,
         methods: ['GET', 'POST']

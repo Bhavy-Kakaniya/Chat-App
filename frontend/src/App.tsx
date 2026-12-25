@@ -58,6 +58,10 @@ function App() {
 			setTyping([]);
 		};
 
+		const handleConnectError = (err: Error) => {
+			console.error('Socket connection error:', err.message);
+		};
+
 		const handleJoined = (user: OnlineUser) => {
 			registeredNameRef.current = user.name;
 			setRegisteredName(user.name);
@@ -107,6 +111,7 @@ function App() {
 
 		currentSocket.on('connect', handleConnect);
 		currentSocket.on('disconnect', handleDisconnect);
+		currentSocket.on('connect_error', handleConnectError);
 		currentSocket.on('joined', handleJoined);
 		currentSocket.on('joinError', handleJoinError);
 		currentSocket.on('onlineUsers', handleOnlineUsers);
@@ -117,6 +122,7 @@ function App() {
 		return () => {
 			currentSocket.off('connect', handleConnect);
 			currentSocket.off('disconnect', handleDisconnect);
+			currentSocket.off('connect_error', handleConnectError);
 			currentSocket.off('joined', handleJoined);
 			currentSocket.off('joinError', handleJoinError);
 			currentSocket.off('onlineUsers', handleOnlineUsers);
