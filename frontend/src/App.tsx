@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type KeyboardEvent, } from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import './App.css';
 import { connectWS } from './ws';
 import type { ChatMessage } from './types';
@@ -12,6 +12,111 @@ interface OnlineUser {
 	userId: string;
 }
 
+const AVATAR_COLORS = [
+	'#008069',
+	'#1d72b8',
+	'#7c3aed',
+	'#c2410c',
+	'#0f766e',
+	'#be185d',
+	'#4338ca',
+	'#0369a1',
+];
+
+function getAvatarColor(seed: string): string {
+	let hash = 0;
+	for (let i = 0; i < seed.length; i++) {
+		hash = seed.charCodeAt(i) + ((hash << 5) - hash);
+	}
+	return AVATAR_COLORS[Math.abs(hash) % AVATAR_COLORS.length];
+}
+
+function getDateKey(timestamp: number): string {
+	const d = new Date(timestamp);
+	return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
+}
+
+function formatDateLabel(timestamp: number): string {
+	const date = new Date(timestamp);
+	const now = new Date();
+	const yesterday = new Date(now);
+	yesterday.setDate(now.getDate() - 1);
+
+	if (getDateKey(timestamp) === getDateKey(now.getTime())) return 'Today';
+	if (getDateKey(timestamp) === getDateKey(yesterday.getTime())) return 'Yesterday';
+
+	return date.toLocaleDateString([], {
+		weekday: 'short',
+		month: 'short',
+		day: 'numeric',
+		...(date.getFullYear() !== now.getFullYear() ? { year: 'numeric' } : {}),
+	});
+}
+
+function formatTime(timestamp: number): string {
+	return new Date(timestamp).toLocaleTimeString([], {
+		hour: '2-digit',
+		minute: '2-digit',
+	});
+}
+
+function formatShortTime(timestamp: number): string {
+	const now = new Date();
+	if (getDateKey(timestamp) === getDateKey(now.getTime())) {
+		return formatTime(timestamp);
+	}
+	const yesterday = new Date(now);
+	yesterday.setDate(now.getDate() - 1);
+	if (getDateKey(timestamp) === getDateKey(yesterday.getTime())) {
+		return 'Yesterday';
+	}
+	return new Date(timestamp).toLocaleDateString([], {
+		month: 'short',
+		day: 'numeric',
+	});
+}
+
+function ChatLogoIcon({ size = 32 }: { size?: number }) {
+	return (
+		<svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true">
+			<path
+				d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5Z"
+				stroke="currentColor"
+				strokeWidth="1.9"
+				strokeLinecap="round"
+				strokeLinejoin="round"
+			/>
+			<path
+				d="M9 10.5h.01M12.5 10.5h.01M16 10.5h.01"
+				stroke="currentColor"
+				strokeWidth="2.4"
+				strokeLinecap="round"
+			/>
+		</svg>
+	);
+}
+
+function DoubleCheckIcon() {
+	return (
+		<svg width="16" height="11" viewBox="0 0 16 11" fill="none" aria-hidden="true">
+			<path
+				d="M1 5.8L4.2 9L10.5 2"
+				stroke="currentColor"
+				strokeWidth="1.5"
+				strokeLinecap="round"
+				strokeLinejoin="round"
+			/>
+			<path
+				d="M5.2 5.8L8.4 9L14.7 2"
+				stroke="currentColor"
+				strokeWidth="1.5"
+				strokeLinecap="round"
+				strokeLinejoin="round"
+			/>
+		</svg>
+	);
+}
+
 function App() {
 	const clientId = getClientId();
 
@@ -20,6 +125,9 @@ function App() {
 	const typingTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 	const typingRecipient = useRef<string | null>(null);
 	const registeredNameRef = useRef('');
+
+	const messagesEndRef = useRef<HTMLDivElement | null>(null);
+	const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
 	const [users, setUsers] = useState<OnlineUser[]>([]);
 	const [selectedUser, setSelectedUser] = useState<OnlineUser | null>(null);
@@ -185,6 +293,11 @@ function App() {
 	function handleTextChange(value: string) {
 		setText(value);
 
+		if (textareaRef.current) {
+			textareaRef.current.style.height = 'auto';
+			textareaRef.current.style.height = `${Math.min(textareaRef.current.scrollHeight, 120)}px`;
+		}
+
 		if (!selectedUser) return;
 		const recipientId = selectedUser.id;
 
@@ -219,6 +332,9 @@ function App() {
 
 		socket.current.emit('chatMessage', { recieverId: selectedUser.id, text: trimmedText });
 		setText('');
+		if (textareaRef.current) {
+			textareaRef.current.style.height = 'auto';
+		}
 	}
 
 	// Select contact
@@ -227,6 +343,12 @@ function App() {
 
 		stopPreviousTyping();
 		setSelectedUser(user);
+	}
+
+	// Mobile back navigation
+	function goBackToContacts() {
+		stopPreviousTyping();
+		setSelectedUser(null);
 	}
 
 	// Enter to send, Shift + Enter for new line
@@ -244,6 +366,9 @@ function App() {
 		return isNotSelf && matchesSearch;
 	});
 
+	// Count total online contacts excluding self
+	const onlineOthersCount = users.filter((user) => user.id !== socket.current?.id).length;
+
 	// Current conversation messages
 	const conversationMessages = messages.filter((msg) => {
 		if (!selectedUser) return false;
@@ -254,143 +379,400 @@ function App() {
 		);
 	});
 
+	const isSelectedUserTyping = selectedUser ? typing.includes(selectedUser.id) : false;
+
+	// Helper to find the latest message exchanged with a contact for sidebar preview
+	function getLastMessageForUser(otherUserId: string): ChatMessage | undefined {
+		for (let i = messages.length - 1; i >= 0; i--) {
+			const msg = messages[i];
+			if (
+				(msg.senderUserId === clientId && msg.recieverUserId === otherUserId)
+				|| (msg.senderUserId === otherUserId && msg.recieverUserId === clientId)
+			) {
+				return msg;
+			}
+		}
+		return undefined;
+	}
+
+	const selectedUserId = selectedUser?.id;
+
+	// Keep chat scrolled to the newest message or typing indicator
+	useEffect(() => {
+		if (!selectedUserId) return;
+		messagesEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+	}, [selectedUserId, conversationMessages.length, isSelectedUserTyping]);
+
 	// Username registration screen
 	if (!registeredName) {
 		return (
-			<div className="whatsapp-window">
-				<div className="empty-chat">
-					<div className="empty-chat-icon">💬</div>
+			<div className="whatsapp-app is-login">
+				<main className="login-screen">
+					<div className="login-card">
+						<div className="whatsapp-logo" aria-hidden="true">
+							<ChatLogoIcon size={34} />
+						</div>
 
-					<h2>WhatsApp Web</h2>
-					<p>Enter your name to start chatting.</p>
+						<h1>WhatsApp Web</h1>
+						<p className="login-subtitle">
+							Enter your display name to join and chat in real time.
+						</p>
 
-					<form onSubmit={joinChat}>
-						<input
-							type="text"
-							placeholder="Enter your username"
-							value={userName}
-							maxLength={30}
-							onChange={(e) => setUserName(e.target.value)}
-						/>
+						<div className={`connection-pill ${connected ? 'online' : 'connecting'}`}>
+							<span className={`status-dot ${connected ? 'online' : 'connecting'}`} />
+							{connected ? 'Connected to server' : 'Connecting to server...'}
+						</div>
 
-						<button type="submit" disabled={!userName.trim() || !connected}>
-							{connected ? 'Join Chat' : 'Connecting...'}
-						</button>
-					</form>
+						<form className="login-form" onSubmit={joinChat}>
+							<label htmlFor="username-input" className="input-label">
+								Display name
+							</label>
+							<div className="login-input-wrap">
+								<span className="login-input-icon" aria-hidden="true">
+									<svg width="18" height="18" viewBox="0 0 24 24" fill="none">
+										<circle cx="12" cy="8" r="4" stroke="currentColor" strokeWidth="1.8" />
+										<path
+											d="M4.5 19.5c1.6-3.2 4.3-4.8 7.5-4.8s5.9 1.6 7.5 4.8"
+											stroke="currentColor"
+											strokeWidth="1.8"
+											strokeLinecap="round"
+										/>
+									</svg>
+								</span>
+								<input
+									id="username-input"
+									type="text"
+									placeholder="e.g. Alex"
+									value={userName}
+									maxLength={30}
+									autoComplete="nickname"
+									autoFocus
+									onChange={(e) => setUserName(e.target.value)}
+								/>
+							</div>
 
-					{error && <p>{error}</p>}
-				</div>
+							<button
+								type="submit"
+								className="login-submit-btn"
+								disabled={!userName.trim() || !connected}
+							>
+								<span>{connected ? 'Join Chat' : 'Connecting...'}</span>
+								{connected && (
+									<svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+										<path
+											d="M5 12h14m-5-5 5 5-5 5"
+											stroke="currentColor"
+											strokeWidth="2"
+											strokeLinecap="round"
+											strokeLinejoin="round"
+										/>
+									</svg>
+								)}
+							</button>
+						</form>
+
+						{error && (
+							<div className="login-error" role="alert">
+								<svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+									<circle cx="12" cy="12" r="9" stroke="currentColor" strokeWidth="1.8" />
+									<path d="M12 8v5m0 3.2h.01" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+								</svg>
+								<span>{error}</span>
+							</div>
+						)}
+
+						<p className="login-hint">
+							Messages are stored locally in your browser.
+						</p>
+					</div>
+				</main>
 			</div>
 		);
 	}
 
 	return (
-		<div className="whatsapp-window">
+		<div className="whatsapp-app">
+			<div className={`whatsapp-window ${selectedUser ? 'chat-open' : ''}`}>
 
-			{/* Sidebar */}
-			<aside className="wa-sidebar">
-
-				<div className="sidebar-header">
-					<h2>Chats</h2>
-					<span>👤 {registeredName}</span>
-				</div>
-
-				<div className="search-box">
-					<input
-						placeholder="Search contacts..."
-						value={search}
-						onChange={(e) => setSearch(e.target.value)}
-					/>
-				</div>
-
-				<div className="contacts-list">
-
-					{filteredUsers.map((user) => (
-						<div
-							key={user.id}
-							className={`contact-item ${selectedUser?.id === user.id ? 'active-contact' : ''}`}
-							onClick={() => selectContact(user)}
-						>
-							<div className="contact-avatar">{user.name.charAt(0).toUpperCase()}</div>
-							<div className="contact-details">
-								<h4>{user.name}</h4>
-								<p>{typing.includes(user.id) ? 'typing...' : 'Online'}</p>
-							</div>
-
-							<span className="online-dot"></span>
+				{/* Sidebar */}
+				<aside className="wa-sidebar" aria-label="Contacts">
+					<div className="sidebar-header">
+						<div className="sidebar-brand">
+							<h2>Chats</h2>
+							<span className="online-count-badge">
+								{onlineOthersCount} online
+							</span>
 						</div>
-					))}
 
-					{filteredUsers.length === 0 && (<p className="no-contacts">No users online</p>)}
+						<div className="user-pill" title={`Signed in as ${registeredName}`}>
+							<span
+								className="user-pill-avatar"
+								style={{ backgroundColor: getAvatarColor(registeredName) }}
+								aria-hidden="true"
+							>
+								{registeredName.charAt(0).toUpperCase()}
+							</span>
+							<span className="user-pill-name">{registeredName}</span>
+							<span
+								className={`status-dot ${connected ? 'online' : 'connecting'}`}
+								aria-label={connected ? 'Connected' : 'Reconnecting'}
+							/>
+						</div>
+					</div>
 
-				</div>
-			</aside>
+					<div className="search-box">
+						<div className="search-input-wrap">
+							<span className="search-icon" aria-hidden="true">
+								<svg width="16" height="16" viewBox="0 0 24 24" fill="none">
+									<circle cx="11" cy="11" r="7" stroke="currentColor" strokeWidth="2" />
+									<path d="m20 20-3.5-3.5" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+								</svg>
+							</span>
+							<input
+								type="text"
+								placeholder="Search contacts..."
+								value={search}
+								onChange={(e) => setSearch(e.target.value)}
+								aria-label="Search contacts"
+							/>
+							{search && (
+								<button
+									type="button"
+									className="search-clear-btn"
+									onClick={() => setSearch('')}
+									aria-label="Clear search"
+								>
+									<svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+										<path d="M18 6 6 18M6 6l12 12" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" />
+									</svg>
+								</button>
+							)}
+						</div>
+					</div>
 
-			{/* Chat section */}
-			<section className="wa-chat-section">
-				{selectedUser ? (
-					<>
-						{/* Header */}
-						<header className="wa-header">
-							<div className="contact-info">
-								<div className="contact-avatar">{selectedUser.name.charAt(0).toUpperCase()}</div>
+					<div className="contacts-list">
+						{filteredUsers.map((user) => {
+							const isUserTyping = typing.includes(user.id);
+							const lastMsg = getLastMessageForUser(user.userId);
+							const isActive = selectedUser?.id === user.id;
 
-								<div>
-									<h3>{selectedUser.name}</h3>
-									<span>{typing.includes(selectedUser.id) ? 'typing...' : 'Online'}</span>
+							return (
+								<button
+									key={user.id}
+									type="button"
+									className={`contact-item ${isActive ? 'active-contact' : ''}`}
+									onClick={() => selectContact(user)}
+								>
+									<div className="avatar-wrap">
+										<div
+											className="contact-avatar"
+											style={{ backgroundColor: getAvatarColor(user.name) }}
+											aria-hidden="true"
+										>
+											{user.name.charAt(0).toUpperCase()}
+										</div>
+										<span className="avatar-online-dot" aria-hidden="true" />
+									</div>
+
+									<div className="contact-details">
+										<div className="contact-top-row">
+											<h4>{user.name}</h4>
+											{lastMsg && (
+												<span className="contact-time">
+													{formatShortTime(lastMsg.timeStamp)}
+												</span>
+											)}
+										</div>
+										<p className={`contact-preview ${isUserTyping ? 'is-typing' : ''}`}>
+											{isUserTyping
+												? 'typing...'
+												: lastMsg
+													? `${lastMsg.senderUserId === clientId ? 'You: ' : ''}${lastMsg.text}`
+													: 'Online'}
+										</p>
+									</div>
+								</button>
+							);
+						})}
+
+						{filteredUsers.length === 0 && (
+							<div className="no-contacts">
+								<div className="no-contacts-icon" aria-hidden="true">
+									<svg width="22" height="22" viewBox="0 0 24 24" fill="none">
+										<circle cx="9" cy="8" r="3.5" stroke="currentColor" strokeWidth="1.8" />
+										<path d="M2.5 19c1.4-2.8 3.6-4.2 6.5-4.2s5.1 1.4 6.5 4.2" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+										<path d="M16 11h6m-3-3v6" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+									</svg>
 								</div>
+								<strong>{search ? 'No matching contacts' : 'No users online'}</strong>
+								<span>
+									{search
+										? `No one matches "${search}".`
+										: 'Invite a friend to open the app and start chatting.'}
+								</span>
 							</div>
-						</header>
+						)}
+					</div>
+				</aside>
 
-						{/* Messages */}
-						<main className="wa-chat-body">
-							<div className="data-divider"><span>Today</span></div>
-							<div className="messages-container">
+				{/* Chat section */}
+				<section className="wa-chat-section" aria-label="Conversation">
+					{selectedUser ? (
+						<>
+							{/* Header */}
+							<header className="wa-header">
+								<div className="header-left">
+									<button
+										type="button"
+										className="mobile-back-btn"
+										onClick={goBackToContacts}
+										aria-label="Back to contacts"
+									>
+										<svg width="22" height="22" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+											<path
+												d="M15 18l-6-6 6-6"
+												stroke="currentColor"
+												strokeWidth="2.2"
+												strokeLinecap="round"
+												strokeLinejoin="round"
+											/>
+										</svg>
+									</button>
 
-								{conversationMessages.map((msg) => {
-									const isOwnMessage = msg.senderUserId === clientId;
-									return (
-										<div key={msg.id} className={`wa-message-row ${isOwnMessage ? 'sent' : 'recieved'}`}>
-											<div className="wa-message">
-												{!isOwnMessage && (<div className="sender-name">{msg.sender}</div>)}
-												<div className="message-text">{msg.text}</div>
-												<div className="message-time">
-													{new Date(msg.timeStamp).toLocaleTimeString([], {
-														hour: '2-digit',
-														minute: '2-digit',
-													})}
+									<div className="contact-info">
+										<div className="avatar-wrap">
+											<div
+												className="contact-avatar sm"
+												style={{ backgroundColor: getAvatarColor(selectedUser.name) }}
+												aria-hidden="true"
+											>
+												{selectedUser.name.charAt(0).toUpperCase()}
+											</div>
+											<span className="avatar-online-dot" aria-hidden="true" />
+										</div>
 
-													{isOwnMessage && (<span className="message-ticks">✓✓</span>)}
+										<div className="contact-info-text">
+											<h3>{selectedUser.name}</h3>
+											<span className={`contact-status ${isSelectedUserTyping ? 'is-typing' : ''}`}>
+												{isSelectedUserTyping ? 'typing...' : 'Online'}
+											</span>
+										</div>
+									</div>
+								</div>
+							</header>
+
+							{/* Messages */}
+							<main className="wa-chat-body">
+								<div className="messages-container">
+									{conversationMessages.length === 0 && !isSelectedUserTyping && (
+										<div className="conversation-empty">
+											<p>
+												No messages yet. Say hello to <strong>{selectedUser.name}</strong>!
+											</p>
+										</div>
+									)}
+
+									{conversationMessages.map((msg, index) => {
+										const isOwnMessage = msg.senderUserId === clientId;
+										const prevMsg = index > 0 ? conversationMessages[index - 1] : null;
+										const currentDateKey = getDateKey(msg.timeStamp);
+										const showDateDivider = !prevMsg || getDateKey(prevMsg.timeStamp) !== currentDateKey;
+										const isGroupStart = showDateDivider || prevMsg?.senderUserId !== msg.senderUserId;
+
+										return (
+											<div key={msg.id}>
+												{showDateDivider && (
+													<div className="date-divider">
+														<span>{formatDateLabel(msg.timeStamp)}</span>
+													</div>
+												)}
+												<div
+													className={`wa-message-row ${isOwnMessage ? 'sent' : 'received'} ${isGroupStart ? 'is-group-start' : ''}`}
+												>
+													<div className="wa-message">
+														<div className="message-content">
+															<div className="message-text">{msg.text}</div>
+															<div className="message-time">
+																<span>{formatTime(msg.timeStamp)}</span>
+																{isOwnMessage && (
+																	<span className="message-ticks" aria-label="Sent">
+																		<DoubleCheckIcon />
+																	</span>
+																)}
+															</div>
+														</div>
+													</div>
 												</div>
 											</div>
-										</div>
-									);
-								})}
-							</div>
-						</main>
+										);
+									})}
 
-						{/* Footer */}
-						<footer className="wa-footer">
-							<div className="wa-input-box">
-								<textarea
-									placeholder="Type a message"
-									value={text}
-									onChange={(e) => handleTextChange(e.target.value)}
-									onKeyDown={handleKeyDown}
-									rows={1}
-								/>
+									{isSelectedUserTyping && (
+										<div className="typing-row" aria-label={`${selectedUser.name} is typing`}>
+											<div className="typing-bubble">
+												<i />
+												<i />
+												<i />
+											</div>
+										</div>
+									)}
+
+									<div ref={messagesEndRef} />
+								</div>
+							</main>
+
+							{/* Footer */}
+							<footer className="wa-footer">
+								<div className="wa-input-box">
+									<textarea
+										ref={textareaRef}
+										placeholder="Type a message"
+										value={text}
+										onChange={(e) => handleTextChange(e.target.value)}
+										onKeyDown={handleKeyDown}
+										rows={1}
+										aria-label="Message input"
+									/>
+								</div>
+								<button
+									type="button"
+									className="send-button"
+									onClick={sendMessage}
+									disabled={!text.trim() || !connected}
+									aria-label="Send message"
+								>
+									<svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+										<path
+											d="M22 2 11 13M22 2l-7 20-4-9-9-4 20-7Z"
+											stroke="currentColor"
+											strokeWidth="2"
+											strokeLinecap="round"
+											strokeLinejoin="round"
+										/>
+									</svg>
+								</button>
+							</footer>
+						</>
+					) : (
+						<div className="empty-chat">
+							<div className="empty-chat-icon" aria-hidden="true">
+								<ChatLogoIcon size={40} />
 							</div>
-							<button className="send-button" onClick={sendMessage} disabled={!text.trim() || !connected} >➤</button>
-						</footer>
-					</>
-				) : (
-					<div className="empty-chat">
-						<div className="empty-chat-icon">💬</div>
-						<h2>WhatsApp Web</h2>
-						<p>Select a contact to start a private conversation.</p>
-					</div>
-				)}
-			</section>
+							<h2>WhatsApp Web</h2>
+							<p>
+								Select a contact from the sidebar to start a private, real-time conversation.
+							</p>
+							<div className="empty-chat-badge">
+								<svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+									<rect x="5" y="11" width="14" height="10" rx="2" stroke="currentColor" strokeWidth="1.9" />
+									<path d="M8 11V7a4 4 0 0 1 8 0v4" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" />
+								</svg>
+								<span>Real-time WebSocket messaging</span>
+							</div>
+						</div>
+					)}
+				</section>
+			</div>
 		</div>
 	);
 }
